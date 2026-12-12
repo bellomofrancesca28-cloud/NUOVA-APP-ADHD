@@ -15,7 +15,12 @@ const api = (() => {
     try { data = await res.json(); } catch (e) { /* risposta senza corpo JSON */ }
     if (!res.ok) {
       const message = (data && data.error) || `Errore ${res.status}`;
-      throw new Error(message);
+      // Oltre al messaggio, l'errore porta lo stato HTTP e la risposta completa
+      // (es. data.code === 'EMAIL_NOT_VERIFIED' sul login).
+      const err = new Error(message);
+      err.status = res.status;
+      err.data = data;
+      throw err;
     }
     return data;
   }

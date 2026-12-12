@@ -20,18 +20,20 @@ const storage = require('./storage');
 
 const app = express();
 
-// Sonda di salute per Azure Container Apps (liveness e readiness su /healthz).
-// Sta prima di tutto il resto (niente autenticazione, cookie o file statici) e
-// NON interroga il database: se il database avesse un momento di difficoltà,
-// la sonda fallita farebbe riavviare il container a ripetizione senza
-// risolvere nulla. Il server comincia ad ascoltare solo dopo essersi collegato
-// al database (vedi in fondo), quindi un 200 qui implica che all'avvio il
-// database era raggiungibile.
-app.get('/healthz', (req, res) => res.sendStatus(200));
-
 // Header di sicurezza (helmet), trust proxy e limiti ai tentativi: vedi server/security.js.
+// Vanno montati per primi, così TUTTE le risposte (anche /healthz e la pagina
+// della barriera) portano gli header.
 const security = require('./security');
 security.applySecurity(app);
+
+// Sonda di salute per Azure Container Apps (liveness e readiness su /healthz).
+// Sta prima di tutto il resto tranne gli header (niente autenticazione, cookie o
+// file statici, né barriera) e NON interroga il database: se il database avesse
+// un momento di difficoltà, la sonda fallita farebbe riavviare il container a
+// ripetizione senza risolvere nulla. Il server comincia ad ascoltare solo dopo
+// essersi collegato al database (vedi in fondo), quindi un 200 qui implica che
+// all'avvio il database era raggiungibile.
+app.get('/healthz', (req, res) => res.sendStatus(200));
 
 app.use(cookieParser());
 

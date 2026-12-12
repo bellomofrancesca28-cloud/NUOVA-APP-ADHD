@@ -71,7 +71,36 @@ pazienti e terapeuti.
   serve il ruolo "Storage Blob Data Contributor"). Il disco del container non
   si usa perché si azzera a ogni riavvio. In produzione il server non parte se
   mancano; in sviluppo, senza, i file vanno in `server/data/files/`.
-- `ADMIN_EMAIL`, `APP_BASE_URL`, `BREVO_API_KEY`, ecc.: vedi `.env.example`.
+- `APP_BASE_URL`: indirizzo pubblico dell'app (es. `https://adhd-coach.example.it`),
+  usato per i link nelle email. **Obbligatoria in produzione**: senza, il server
+  non parte (vedi `server/app-url.js` per il motivo di sicurezza).
+- `ADMIN_EMAIL`, `BREVO_API_KEY`, ecc.: vedi `.env.example`. Senza configurazione
+  email il server funziona lo stesso e stampa le email (con i link) nel terminale.
+
+### Account: conferma dell'email e password dimenticata
+
+- Dopo la registrazione l'utente riceve un'email con un link di conferma
+  (valido 48 ore). **Finché non lo apre non può accedere.** Aprendolo entra
+  direttamente e prosegue con la configurazione iniziale.
+- Per i **tutor**, la richiesta di approvazione all'amministratrice parte solo
+  dopo che il tutor ha confermato la propria email.
+- "Password dimenticata?" nella schermata di accesso spedisce un link valido
+  1 ora e utilizzabile una sola volta. Dopo il cambio password l'utente viene
+  disconnesso da tutti i dispositivi e riceve un'email di avviso.
+- Gli account creati prima di questa funzione sono considerati già confermati.
+- In locale, senza email configurata, i link si copiano dal terminale.
+
+Dettagli tecnici: `server/routes/auth.js`, `server/email-tokens.js`,
+`server/auth-emails.js` (testi delle email), migrazione
+`server/migrations/002_verifica_email_e_recupero_password.sql`.
+
+### Test automatici
+
+`npm test` esegue i test (accesso, conferma email, password dimenticata,
+autorizzazioni) su un database **dedicato** `adhd_test`, che viene azzerato a
+ogni esecuzione. Va creato una volta: `createdb adhd_test`. I test non leggono
+`.env` e rifiutano database che non finiscono per `_test` o non sono locali.
+Dettagli nella documentazione di progetto (§12).
 
 ### Migrazioni del database
 
@@ -97,7 +126,9 @@ reali, servono ancora, in ordine di importanza:
    particolare" secondo il GDPR. Prima della distribuzione reale serve una
    valutazione legale su conservazione dati, consenso informato, e
    eventuali obblighi ulteriori.
-4. **Email reali**: oggi non c'è verifica email né recupero password.
+4. **Email reali**: verifica dell'email e recupero password ci sono; resta da
+   configurare l'invio vero in produzione (Brevo) e da verificare che le email
+   non finiscano nello spam (dominio mittente con SPF/DKIM).
 5. **Backup del database**: pianificare backup regolari di PostgreSQL
    (es. `pg_dump` o i backup gestiti del servizio che lo ospita) e provare
    ogni tanto a ripristinarli.

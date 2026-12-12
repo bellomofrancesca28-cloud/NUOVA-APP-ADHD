@@ -28,12 +28,12 @@ const db = require('./db');
   const hash = bcrypt.hashSync('DemoPass123', 10);
   const now = new Date().toISOString();
   if (!await db.get('SELECT id FROM users WHERE email = ?', 'tutor@demo.it')) {
-    await db.run(`INSERT INTO users (email, password_hash, role, name, specialty, bio, approved, order_number)
-      VALUES ('tutor@demo.it', ?, 'therapist', 'Dott.ssa Demo', 'Psicologa, adolescenti', 'Tutor di prova.', 1, 'Albo n. 0000')`, hash);
+    await db.run(`INSERT INTO users (email, password_hash, role, name, specialty, bio, approved, order_number, email_verified_at)
+      VALUES ('tutor@demo.it', ?, 'therapist', 'Dott.ssa Demo', 'Psicologa, adolescenti', 'Tutor di prova.', 1, 'Albo n. 0000', now())`, hash);
   }
   if (!await db.get('SELECT id FROM users WHERE email = ?', 'teen@demo.it')) {
-    await db.run(`INSERT INTO users (email, password_hash, role, name, age_range, age_group, birth_date, notif_push, notif_email, notif_reminders, privacy_accepted_at, consent_accepted_at)
-      VALUES ('teen@demo.it', ?, 'patient', 'Marco', 'teen', 'teen', '2011-05-12', 0, 0, 0, ?, ?)`, hash, now, now);
+    await db.run(`INSERT INTO users (email, password_hash, role, name, age_range, age_group, birth_date, notif_push, notif_email, notif_reminders, privacy_accepted_at, consent_accepted_at, email_verified_at)
+      VALUES ('teen@demo.it', ?, 'patient', 'Marco', 'teen', 'teen', '2011-05-12', 0, 0, 0, ?, ?, now())`, hash, now, now);
   }
   const t = await db.get("SELECT id FROM users WHERE email = 'tutor@demo.it'");
   const p = await db.get("SELECT id FROM users WHERE email = 'teen@demo.it'");

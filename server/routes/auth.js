@@ -8,6 +8,10 @@ const { sendMail } = require('../mailer');
 const bcrypt = require('bcryptjs');
 const db = require('../db');
 const { setAuthCookie, clearAuthCookie } = require('../auth-utils');
+const emailTokens = require('../email-tokens');
+const { appBaseUrl } = require('../app-url');
+const authEmails = require('../auth-emails');
+const security = require('../security');
 const { requireAuth } = require('../middleware');
 const { ageGroupFromRange, publicUser, Router } = require('../helpers');
 
@@ -122,27 +126,42 @@ router.post('/register', async (req, res) => {
     throw e;
   }
 
-  // L'amministratrice riceve un'email con un link per approvare (o rifiutare)
-  // la richiesta. Finché non approva, l'account esiste ma non può accedere.
-  if (isTherapist) {
-    const token = approvalToken;
-    const base = process.env.APP_BASE_URL || `${req.get('x-forwarded-proto') || req.protocol}://${req.get('host')}`;
-    const link = `${base}/api/auth/approve-tutor?token=${token}`;
-    console.log('\n>>> LINK PER APPROVARE IL TUTOR:', link, '\n');
-    const adminEmail = process.env.ADMIN_EMAIL || 'bellomofrancesca28@gmail.com';
-    sendMail({
-      to: adminEmail,
-      subject: `Nuova richiesta account Tutor: ${user.name}`,
-      text: `Un nuovo tutor ha chiesto di registrarsi su ADHD Coach.\n\nNome: ${user.name}\nEmail: ${user.email}\nSpecializzazione: ${user.specialty}\nN. iscrizione all'ordine: ${user.order_number}\n\nDescrizione della formazione:\n${user.bio}\n\nIl CV è allegato a questa email.\n\nPer approvare o rifiutare apri questo link:\n${link}\n`,
-      html: `<p>Un nuovo tutor ha chiesto di registrarsi su ADHD Coach.</p><p><b>Nome:</b> ${escapeHtml(user.name)}<br><b>Email:</b> ${escapeHtml(user.email)}<br><b>Specializzazione:</b> ${escapeHtml(user.specialty)}<br><b>N. iscrizione all'ordine:</b> ${escapeHtml(user.order_number)}</p><p><b>Descrizione della formazione:</b><br>${escapeHtml(user.bio).replace(/\n/g, '<br>')}</p><p>Il CV è allegato a questa email.</p><p><a href="${link}">Apri per approvare o rifiutare</a></p>`,
-      attachments: [{ filename: `CV-${user.name.replace(/[^\w]+/g, '_')}.pdf`, content: cvBuffer, contentType: 'application/pdf' }],
-    });
-    return res.json({ pendingApproval: true });
-  }
-
-  setAuthCookie(res, user);
-  res.json({ user: publicUser(user) });
+  // Nessun accesso automatico: prima l'utente deve confermare la propria email
+  // con il link che gli spediamo (vedi POST /verify-email). Per i tutor, solo
+  // DOPO la conferma parte la richiesta di approvazione all'amministratrice.
+  const token = await emailTokens.create(db, user.id, 'verify_email');
+  authEmails.sendVerificationEmail(user, verifyLink(req, token));
+  res.json({ verificationSent: true, email: user.email, pendingApproval: isTherapist });
 });
+
+// ---- Link nelle email ----
+// Il codice sta dopo "#" (frammento): il browser non lo manda mai al server
+// né ad altri siti, quindi non finisce nei log o nell'intestazione Referer.
+// La pagina (public/js/app.js, handleEmailLinks) lo legge e chiama l'API.
+function verifyLink(req, token) { return `${appBaseUrl(req)}/#verifica-email=${token}`; }
+function resetLink(req, token) { return `${appBaseUrl(req)}/#reimposta-password=${token}`; }
+
+async function readStorageBuffer(key) {
+  const file = await storage.read(key);
+  if (!file) return null;
+  const chunks = [];
+  for await (const chunk of file.stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+// Da chiamare quando l'email di un utente risulta appena confermata.
+// Per un tutor non ancora approvato spedisce all'amministratrice la richiesta
+// di approvazione (con il CV allegato) e restituisce true.
+async function afterEmailVerified(req, user) {
+  if (user.role !== 'therapist' || user.approved !== 0 || !user.approval_token) return false;
+  let cv = null;
+  try { cv = user.cv_file ? await readStorageBuffer(`cv/${user.cv_file}`) : null; } catch (e) {
+    console.error('CV non leggibile per l\'email di approvazione:', e.message);
+  }
+  const link = `${appBaseUrl(req)}/api/auth/approve-tutor?token=${user.approval_token}`;
+  authEmails.sendTutorApprovalRequest(user, link, cv);
+  return true;
+}
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -210,12 +229,105 @@ router.post('/login', async (req, res) => {
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: 'Email o password non corrette.' });
   }
+  if (!user.email_verified_at) {
+    // code: il frontend lo usa per mostrare il pulsante "Invia di nuovo l'email".
+    return res.status(403).json({
+      error: 'Prima di accedere conferma la tua email: apri il link che ti abbiamo inviato (controlla anche lo spam).',
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+  }
   if (user.role === 'therapist' && user.approved === 0) {
     return res.status(403).json({ error: 'Il tuo account Tutor è in attesa di approvazione. Riceverai un\'email appena sarà attivo.' });
   }
   setAuthCookie(res, user);
   res.json({ user: publicUser(user) });
 });
+
+// ===================== VERIFICA EMAIL =====================
+
+// Conferma dell'email: la pagina la chiama con il codice letto dal link.
+// Se va bene l'utente entra direttamente (prosegue con l'onboarding);
+// per un tutor parte invece la richiesta di approvazione.
+router.post('/verify-email', security.tokenUseLimiter, async (req, res) => {
+  const user = await db.tx(async tx => {
+    const userId = await emailTokens.consume(tx, req.body && req.body.token, 'verify_email');
+    if (!userId) return null;
+    return tx.get('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = ? RETURNING *', userId);
+  });
+  if (!user) {
+    return res.status(400).json({ error: 'Il link di conferma non è valido o è scaduto. Se hai già confermato la tua email, accedi; altrimenti dalla schermata di accesso puoi chiederne uno nuovo.' });
+  }
+  if (await afterEmailVerified(req, user)) return res.json({ verified: true, pendingApproval: true });
+  if (user.role === 'therapist' && user.approved === 0) return res.json({ verified: true, pendingApproval: true });
+  setAuthCookie(res, user);
+  res.json({ verified: true, user: publicUser(user) });
+});
+
+// Nuovo link di conferma. Risponde sempre allo stesso modo, che l'account
+// esista o no: altrimenti chiunque potrebbe scoprire quali email sono registrate.
+router.post('/resend-verification', ...security.emailLimiters, async (req, res) => {
+  const email = String((req.body && req.body.email) || '').toLowerCase().trim();
+  const user = email ? await db.get('SELECT * FROM users WHERE email = ?', email) : null;
+  if (user && !user.email_verified_at) {
+    const token = await emailTokens.create(db, user.id, 'verify_email');
+    authEmails.sendVerificationEmail(user, verifyLink(req, token));
+  }
+  res.json({ ok: true, message: 'Se l\'indirizzo corrisponde a un account da confermare, riceverai a breve una nuova email.' });
+});
+
+// ===================== RECUPERO PASSWORD =====================
+
+// Passo 1: l'utente inserisce la sua email e riceve un link (valido 1 ora).
+// Anche qui la risposta è identica che l'account esista o no.
+router.post('/forgot-password', ...security.emailLimiters, async (req, res) => {
+  const email = String((req.body && req.body.email) || '').toLowerCase().trim();
+  if (!email) return res.status(400).json({ error: 'Inserisci la tua email.' });
+  const user = await db.get('SELECT * FROM users WHERE email = ?', email);
+  if (user) {
+    const token = await emailTokens.create(db, user.id, 'reset_password');
+    authEmails.sendPasswordResetEmail(user, resetLink(req, token));
+  }
+  res.json({ ok: true, message: 'Se l\'indirizzo è registrato, riceverai a breve un\'email con il link per scegliere una nuova password (valido 1 ora). Controlla anche lo spam.' });
+});
+
+// Passo 2: dalla pagina aperta col link, l'utente sceglie la nuova password.
+// Effetti: password cambiata, tutti gli altri link di reset annullati, TUTTE le
+// sessioni aperte chiuse (session_version + 1), email considerata confermata
+// (l'utente ha appena dimostrato di leggerla), email di avviso all'utente.
+// Non fa entrare automaticamente: si torna alla schermata di accesso.
+router.post('/reset-password', security.tokenUseLimiter, async (req, res) => {
+  const { token, password } = req.body || {};
+  // La password si controlla PRIMA di usare il codice, così un errore di
+  // battitura non "brucia" il link.
+  if (typeof password !== 'string' || password.length < 8) {
+    return res.status(400).json({ error: 'La password deve avere almeno 8 caratteri.' });
+  }
+  const result = await db.tx(async tx => {
+    const userId = await emailTokens.consume(tx, token, 'reset_password');
+    if (!userId) return null;
+    const before = await tx.get('SELECT email_verified_at FROM users WHERE id = ? FOR UPDATE', userId);
+    const user = await tx.get(`
+      UPDATE users SET password_hash = ?, session_version = session_version + 1,
+                       email_verified_at = COALESCE(email_verified_at, now())
+      WHERE id = ? RETURNING *`, bcrypt.hashSync(password, 10), userId);
+    await emailTokens.revokeAll(tx, userId, 'reset_password');
+    return { user, wasUnverified: !before.email_verified_at };
+  });
+  if (!result) {
+    return res.status(400).json({ error: 'Il link per reimpostare la password non è valido o è scaduto. Chiedine uno nuovo da "Password dimenticata?".' });
+  }
+  // Tutor che non aveva ancora confermato l'email: ora è confermata, quindi
+  // la richiesta di approvazione parte adesso.
+  if (result.wasUnverified) await afterEmailVerified(req, result.user);
+  authEmails.sendPasswordChangedEmail(result.user);
+  clearAuthCookie(res);
+  res.json({ ok: true });
+});
+
+// Pulizia periodica dei codici vecchi (una volta al giorno).
+setInterval(() => {
+  emailTokens.purgeOld(db).catch(e => console.error('Pulizia codici email:', e.message));
+}, 24 * 60 * 60 * 1000).unref();
 
 router.post('/logout', async (req, res) => {
   clearAuthCookie(res);

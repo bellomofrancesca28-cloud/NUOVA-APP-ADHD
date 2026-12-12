@@ -32,8 +32,20 @@ if (process.env.NODE_ENV === 'production') {
 const COOKIE_NAME = 'adhd_coach_token';
 const TOKEN_TTL = '30d';
 
+// "sv" = session_version dell'utente al momento del login. Se nel database
+// cambia (es. dopo un reset della password), il token non vale più: vedi
+// sessionMatches(), usata da middleware.js e dalla videochiamata (realtime.js).
 function signToken(user) {
-  return jwt.sign({ id: user.id, role: user.role }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+  return jwt.sign({ id: user.id, role: user.role, sv: user.session_version || 0 }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+}
+
+// Il token (già verificato) appartiene ancora a una sessione valida di questo utente?
+// No se: la versione di sessione è cambiata, oppure l'email non è confermata.
+function sessionMatches(payload, user) {
+  if (!payload || !user) return false;
+  if ((payload.sv || 0) !== (user.session_version || 0)) return false;
+  if (!user.email_verified_at) return false;
+  return true;
 }
 
 function setAuthCookie(res, user) {
@@ -66,4 +78,4 @@ function verifyToken(raw) {
   try { return jwt.verify(raw, JWT_SECRET); } catch (e) { return null; }
 }
 
-module.exports = { signToken, setAuthCookie, clearAuthCookie, readToken, verifyToken, COOKIE_NAME };
+module.exports = { signToken, setAuthCookie, clearAuthCookie, readToken, verifyToken, sessionMatches, COOKIE_NAME };

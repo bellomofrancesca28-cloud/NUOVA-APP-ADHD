@@ -31,7 +31,7 @@ const demoTherapists = [
     const existing = await db.get('SELECT id FROM users WHERE email = ?', t.email);
     if (existing) { console.log(`Già presente: ${t.email}`); continue; }
     await db.run(
-      "INSERT INTO users (email, password_hash, role, name, bio, specialty) VALUES (?, ?, 'therapist', ?, ?, ?)",
+      "INSERT INTO users (email, password_hash, role, name, bio, specialty, email_verified_at) VALUES (?, ?, 'therapist', ?, ?, ?, now())",
       t.email, bcrypt.hashSync('DemoPass123', 10), t.name, t.bio, t.specialty,
     );
     console.log(`Creato terapeuta demo: ${t.email} (password: DemoPass123)`);

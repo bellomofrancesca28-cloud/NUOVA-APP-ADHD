@@ -31,6 +31,8 @@ const state = {
 
 /* ========================= BOOT / AUTH ========================= */
 async function boot() {
+  // Pagina aperta da un link ricevuto per email (conferma email / nuova password)?
+  if (await handleEmailLinks()) return;
   try {
     const me = await api.get('/api/auth/me');
     state.user = me.user;
@@ -76,7 +78,12 @@ function nextIntro() {
 }
 function prevIntro() { showIntroStep(introStep - 1); }
 
-function showAuth() {
+// opts.skipIntro: salta l'introduzione anche se non è mai stata vista (es. chi
+// arriva da un link email ha già un account).
+function showAuth(opts) {
+  if (opts && opts.skipIntro) {
+    try { localStorage.setItem('adhd_intro_seen', '1'); } catch (e) {}
+  }
   if (!introAlreadySeen()) {
     document.getElementById('view-auth').style.display = 'none';
     document.getElementById('view-intro').style.display = 'flex';
@@ -94,11 +101,155 @@ function showAuth() {
   document.getElementById('app-root').style.display = 'none';
 }
 
+// Riquadri della schermata di accesso: se ne vede uno alla volta. Le linguette
+// "Accedi / Crea account" compaiono solo con i primi due.
+const AUTH_PANELS = ['form-login', 'form-register', 'form-forgot', 'form-reset', 'auth-message'];
+function showAuthPanel(name) {
+  AUTH_PANELS.forEach(id => { document.getElementById(id).style.display = id === name ? 'block' : 'none'; });
+  document.getElementById('auth-tabs').style.display = (name === 'form-login' || name === 'form-register') ? 'flex' : 'none';
+  window.scrollTo(0, 0);
+}
+
 function showAuthTab(tab) {
   document.getElementById('tab-login').classList.toggle('active', tab === 'login');
   document.getElementById('tab-register').classList.toggle('active', tab === 'register');
-  document.getElementById('form-login').style.display = tab === 'login' ? 'block' : 'none';
-  document.getElementById('form-register').style.display = tab === 'register' ? 'block' : 'none';
+  document.getElementById('login-resend-btn').style.display = 'none';
+  showAuthPanel(tab === 'login' ? 'form-login' : 'form-register');
+}
+
+/* ========================= VERIFICA EMAIL E RECUPERO PASSWORD ========================= */
+// Flusso completo spiegato in server/routes/auth.js. Qui solo l'interfaccia.
+
+// Riquadro di messaggio generico. resendEmail: se indicato, mostra il pulsante
+// "Inviala di nuovo" per la conferma dell'email di quell'indirizzo.
+let authMessageResendEmail = null;
+function showAuthMessage({ icon, title, text, note, resendEmail }) {
+  showAuth({ skipIntro: true });
+  document.getElementById('auth-message-icon').className = 'ti ' + (icon || 'ti-mail-check');
+  document.getElementById('auth-message-title').textContent = title || '';
+  document.getElementById('auth-message-text').textContent = text || '';
+  document.getElementById('auth-message-note').textContent = note || '';
+  authMessageResendEmail = resendEmail || null;
+  document.getElementById('auth-message-resend').style.display = resendEmail ? 'flex' : 'none';
+  showAuthPanel('auth-message');
+}
+
+// Dopo la registrazione: "Controlla la tua email".
+function showCheckYourEmail(email, isTutor) {
+  showAuthMessage({
+    icon: 'ti-mail-check',
+    title: 'Controlla la tua email',
+    text: `Ti abbiamo inviato un link a ${email}. Aprilo per confermare il tuo indirizzo e attivare l'account (vale 48 ore).`
+      + (isTutor ? ' Dopo la conferma la tua richiesta di account Tutor passerà all\'approvazione.' : ''),
+    note: 'Non la trovi? Guarda anche nella cartella spam o promozioni.',
+    resendEmail: email,
+  });
+}
+
+async function resendVerification(email, noteEl) {
+  try {
+    const data = await api.post('/api/auth/resend-verification', { email });
+    noteEl.textContent = data.message;
+  } catch (e) {
+    noteEl.textContent = e.message;
+  }
+}
+function resendVerificationFromMessage() {
+  if (authMessageResendEmail) resendVerification(authMessageResendEmail, document.getElementById('auth-message-note'));
+}
+function resendVerificationFromLogin() {
+  const email = document.getElementById('login-email').value.trim();
+  resendVerification(email, document.getElementById('login-error'));
+  document.getElementById('login-resend-btn').style.display = 'none';
+}
+
+function showForgotPassword() {
+  showAuth({ skipIntro: true });
+  document.getElementById('forgot-email').value = document.getElementById('login-email').value.trim();
+  document.getElementById('forgot-error').textContent = '';
+  showAuthPanel('form-forgot');
+}
+
+async function submitForgotPassword() {
+  const email = document.getElementById('forgot-email').value.trim();
+  const errEl = document.getElementById('forgot-error');
+  errEl.textContent = '';
+  if (!email) { errEl.textContent = 'Inserisci la tua email.'; return; }
+  const btn = document.getElementById('forgot-btn');
+  btn.disabled = true;
+  try {
+    const data = await api.post('/api/auth/forgot-password', { email });
+    showAuthMessage({ icon: 'ti-mail-check', title: 'Controlla la tua email', text: data.message });
+  } catch (e) {
+    errEl.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Codice del link "nuova password", tenuto solo in memoria (non nell'indirizzo).
+let resetToken = null;
+async function submitResetPassword() {
+  const p1 = document.getElementById('reset-password').value;
+  const p2 = document.getElementById('reset-password2').value;
+  const errEl = document.getElementById('reset-error');
+  errEl.textContent = '';
+  if (p1.length < 8) { errEl.textContent = 'La password deve avere almeno 8 caratteri.'; return; }
+  if (p1 !== p2) { errEl.textContent = 'Le due password non coincidono.'; return; }
+  const btn = document.getElementById('reset-btn');
+  btn.disabled = true;
+  try {
+    await api.post('/api/auth/reset-password', { token: resetToken, password: p1 });
+    resetToken = null;
+    document.getElementById('reset-password').value = '';
+    document.getElementById('reset-password2').value = '';
+    showAuthMessage({ icon: 'ti-circle-check', title: 'Password aggiornata', text: 'Ora puoi accedere con la nuova password.' });
+  } catch (e) {
+    errEl.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// I link nelle email hanno la forma  https://.../#verifica-email=CODICE  oppure
+// https://.../#reimposta-password=CODICE. Il codice sta dopo "#" così non viene
+// mai spedito al server dentro l'indirizzo (né finisce nei log): lo leggiamo
+// qui, lo togliamo subito dalla barra degli indirizzi e lo mandiamo all'API.
+// Restituisce true se ha gestito un link (e quindi boot() non deve proseguire).
+async function handleEmailLinks() {
+  const m = location.hash.match(/^#(verifica-email|reimposta-password)=([A-Za-z0-9_-]+)$/);
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname + location.search);
+  const [, action, token] = m;
+
+  if (action === 'reimposta-password') {
+    resetToken = token;
+    showAuth({ skipIntro: true });
+    document.getElementById('reset-error').textContent = '';
+    showAuthPanel('form-reset');
+    return true;
+  }
+
+  try {
+    const data = await api.post('/api/auth/verify-email', { token });
+    if (data.pendingApproval) {
+      showAuthMessage({
+        icon: 'ti-circle-check',
+        title: 'Email confermata',
+        text: 'La tua richiesta di account Tutor è stata inviata per l\'approvazione. Riceverai un\'email appena l\'account sarà attivo, poi potrai accedere.',
+      });
+      return true;
+    }
+    // Email confermata: l'utente è già dentro e prosegue con la configurazione
+    // iniziale, esattamente come faceva prima subito dopo la registrazione.
+    state.user = data.user;
+    state.therapistLink = null;
+    document.getElementById('view-intro').style.display = 'none';
+    showNotificationsPrefs();
+  } catch (e) {
+    showAuthMessage({ icon: 'ti-alert-circle', title: 'Link non valido', text: e.message });
+  }
+  return true;
 }
 
 // Il selettore in registrazione ha 4 opzioni ("14-17", ">18", "Genitore",
@@ -141,6 +292,9 @@ async function doLogin() {
     else await enterApp();
   } catch (e) {
     errEl.textContent = e.message;
+    // Account esistente ma email non confermata: offriamo di rispedire il link.
+    document.getElementById('login-resend-btn').style.display =
+      (e.data && e.data.code === 'EMAIL_NOT_VERIFIED') ? 'flex' : 'none';
   }
 }
 
@@ -178,15 +332,9 @@ async function doRegister() {
 
   try {
     const data = await api.post('/api/auth/register', payload);
-    if (data.pendingApproval) {
-      // Nuovo tutor: l'account viene attivato solo dopo l'approvazione via email.
-      document.getElementById('form-register').style.display = 'none';
-      document.getElementById('register-pending').style.display = 'block';
-      return;
-    }
-    state.user = data.user;
-    state.therapistLink = null;
-    showNotificationsPrefs();
+    // Nessun accesso automatico: prima va confermata l'email (link inviato).
+    // Dopo la conferma l'onboarding riparte da handleEmailLinks().
+    showCheckYourEmail(data.email, data.pendingApproval);
   } catch (e) {
     errEl.textContent = e.message;
   }
@@ -2411,6 +2559,9 @@ async function loadParentChildPage() {
 
 /* ========================= AVVIO ========================= */
 document.addEventListener('DOMContentLoaded', boot);
+// Link email incollato in una scheda dove l'app è già aperta: cambia solo la
+// parte dopo "#" e la pagina non si ricarica, quindi lo intercettiamo qui.
+window.addEventListener('hashchange', () => { handleEmailLinks(); });
 
 
 // ===== Domande del Diario (una alla volta) =====

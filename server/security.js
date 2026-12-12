@@ -2,9 +2,10 @@
 //
 // 1) Header (helmet): HSTS, CSP, frame-ancestors 'none' / X-Frame-Options DENY,
 //    nosniff, Referrer-Policy, x-powered-by disattivato.
-// 2) Rate limit su login e registrazione (in memoria, per istanza: va bene con
-//    una sola replica, vedi maxReplicas=1; con più repliche ogni istanza
-//    conterrebbe i propri tentativi).
+// 2) Rate limit su login, registrazione, invio di email (password dimenticata,
+//    nuova email di conferma) e uso dei link ricevuti per email (in memoria,
+//    per istanza: va bene con una sola replica, vedi maxReplicas=1; con più
+//    repliche ogni istanza conterrebbe i propri tentativi).
 //
 // NOTA SULLA CSP: l'interfaccia usa ancora attributi inline (onclick="...",
 // style="..."), quindi per ora script-src-attr e style-src ammettono
@@ -97,4 +98,36 @@ const registerLimit = rateLimit({
   handler: tooMany('Troppe registrazioni da questo indirizzo. Riprova più tardi.'),
 });
 
-module.exports = { applySecurity, loginLimiters: [loginByIp, loginByAccount], registerLimiter: registerLimit };
+// "Password dimenticata" e "Invia di nuovo l'email di verifica": ogni richiesta
+// può spedire un'email, quindi limitiamo sia per IP sia per indirizzo email
+// (per non trasformare l'app in un mezzo per bombardare la casella di qualcuno).
+// Il messaggio di blocco è uguale che l'account esista o no.
+const emailByIp = rateLimit({
+  ...common,
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  handler: tooMany('Troppe richieste da questo indirizzo. Riprova più tardi.'),
+});
+const emailByAddress = rateLimit({
+  ...common,
+  windowMs: 60 * 60 * 1000,
+  limit: 3,
+  keyGenerator: (req) => `mail:${req.path}:${String((req.body && req.body.email) || '').toLowerCase().trim().slice(0, 200)}`,
+  handler: tooMany('Hai già chiesto alcune email per questo indirizzo: controlla anche lo spam e riprova tra un\'ora.'),
+});
+// Uso dei link (conferma email, nuova password): un limite largo per IP, che
+// rende inutile provare codici a caso (sono comunque lunghi 32 byte casuali).
+const tokenUse = rateLimit({
+  ...common,
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  handler: tooMany('Troppi tentativi. Riprova tra qualche minuto.'),
+});
+
+module.exports = {
+  applySecurity,
+  loginLimiters: [loginByIp, loginByAccount],
+  registerLimiter: registerLimit,
+  emailLimiters: [emailByIp, emailByAddress],
+  tokenUseLimiter: tokenUse,
+};

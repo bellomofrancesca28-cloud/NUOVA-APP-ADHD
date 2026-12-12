@@ -14,7 +14,7 @@
 // timer solo nel browser che si potrebbe manomettere o disattivare.
 const { WebSocketServer } = require('ws');
 const db = require('./db');
-const { verifyToken, COOKIE_NAME } = require('./auth-utils');
+const { verifyToken, sessionMatches, COOKIE_NAME } = require('./auth-utils');
 const testGate = require('./test-gate');
 
 const CALL_DURATION_MS = 15 * 60 * 1000;
@@ -76,6 +76,7 @@ function attach(server) {
       return;
     }
     if (ws.readyState !== ws.OPEN) return; // il client se n'è andato mentre aspettavamo il database
+    if (!sessionMatches(payload, user)) { ws.close(4001, 'Non autenticato'); return; }
     if (!user || !slot || slot.status !== 'confirmed') { ws.close(4004, 'Revisione non trovata o non confermata'); return; }
     const belongs = (user.role === 'patient' && user.id === slot.patient_id) || (user.role === 'therapist' && user.id === slot.therapist_id);
     if (!belongs) { ws.close(4003, 'Non autorizzato a entrare in questa revisione'); return; }
