@@ -41,6 +41,9 @@ body[data-page="revisione"],body[data-page="therapist-review"]{--page-a:hsl(165,
 .auth-tab{flex:1;padding:9px;border:none;background:none;border-radius:8px;font-size:13px;font-weight:600;color:var(--muted-fg);cursor:pointer;font-family:inherit}
 .auth-tab.active{background:#fff;color:var(--foreground);box-shadow:0 1px 3px rgba(0,0,0,0.08)}
 .auth-error{font-size:12px;color:var(--accent);margin:4px 0 12px;min-height:1px}
+.auth-link{display:block;margin:12px auto 0;padding:4px;border:none;background:none;color:var(--primary);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:underline}
+.auth-title{font-size:18px;margin-bottom:6px}
+.auth-note{font-size:13px;color:var(--muted-fg);margin-top:8px;min-height:1px}
 .auth-disclaimer{font-size:11px;color:var(--muted-fg);text-align:center;margin-top:18px;line-height:1.6}
 .role-toggle{display:flex;gap:8px}
 .role-toggle-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px;border:1px solid var(--border);border-radius:8px;background:#fff;font-size:13px;cursor:pointer;color:var(--muted-fg);font-family:inherit}

@@ -72,7 +72,7 @@
       <div class="logo-text"><p>ADHD Coach</p><span>Accedi o crea un account</span></div>
     </div>
 
-    <div class="auth-tabs">
+    <div class="auth-tabs" id="auth-tabs">
       <button class="auth-tab active" id="tab-login" onclick="showAuthTab('login')">Accedi</button>
       <button class="auth-tab" id="tab-register" onclick="showAuthTab('register')">Crea account</button>
     </div>
@@ -82,7 +82,10 @@
       <div class="form-group"><label for="login-email">Email</label><input type="email" id="login-email" required></div>
       <div class="form-group"><label for="login-password">Password</label><input type="password" id="login-password" required></div>
       <div class="auth-error" id="login-error"></div>
+      <!-- Compare solo se l'account esiste ma l'email non è ancora confermata -->
+      <button type="button" class="btn" id="login-resend-btn" style="display:none;width:100%;justify-content:center;margin-bottom:10px" onclick="resendVerificationFromLogin()"><i class="ti ti-mail-forward"></i>Invia di nuovo l'email di conferma</button>
       <button class="btn btn-primary" style="width:100%;justify-content:center" onclick="doLogin()"><i class="ti ti-login"></i>Accedi</button>
+      <button type="button" class="auth-link" onclick="showForgotPassword()">Password dimenticata?</button>
     </form>
 
     <!-- REGISTRAZIONE -->
@@ -131,11 +134,36 @@
       <button class="btn btn-primary" style="width:100%;justify-content:center" onclick="doRegister()"><i class="ti ti-user-plus"></i>Crea account</button>
     </form>
 
-    <div id="register-pending" style="display:none;text-align:center">
-      <i class="ti ti-mail-check" style="font-size:34px;color:var(--primary);display:block;margin-bottom:10px"></i>
-      <h2 style="font-size:18px;margin-bottom:6px">Richiesta inviata</h2>
-      <p class="page-desc">Il tuo account Tutor verrà attivato dopo l'approvazione. Riceverai un'email appena sarà pronto, poi potrai accedere.</p>
-      <button class="btn" style="width:100%;justify-content:center;margin-top:14px" onclick="location.reload()">Torna all'accesso</button>
+    <!-- PASSWORD DIMENTICATA (passo 1: chiede l'email e spedisce il link) -->
+    <form id="form-forgot" class="auth-form" style="display:none" onsubmit="return false">
+      <h2 class="auth-title">Password dimenticata</h2>
+      <p class="page-desc" style="margin-bottom:14px">Scrivi l'email con cui ti sei registrato/a: ti mandiamo un link per scegliere una nuova password.</p>
+      <div class="form-group"><label for="forgot-email">Email</label><input type="email" id="forgot-email" required></div>
+      <div class="auth-error" id="forgot-error"></div>
+      <button class="btn btn-primary" id="forgot-btn" style="width:100%;justify-content:center" onclick="submitForgotPassword()"><i class="ti ti-mail"></i>Inviami il link</button>
+      <button type="button" class="auth-link" onclick="showAuthTab('login')">Torna all'accesso</button>
+    </form>
+
+    <!-- NUOVA PASSWORD (passo 2: si apre dal link ricevuto per email) -->
+    <form id="form-reset" class="auth-form" style="display:none" onsubmit="return false">
+      <h2 class="auth-title">Scegli una nuova password</h2>
+      <p class="page-desc" style="margin-bottom:14px">Dopo il cambio verrai disconnesso/a da tutti i dispositivi e potrai accedere con la nuova password.</p>
+      <div class="form-group"><label for="reset-password">Nuova password (almeno 8 caratteri)</label><input type="password" id="reset-password" minlength="8" autocomplete="new-password" required></div>
+      <div class="form-group"><label for="reset-password2">Ripeti la nuova password</label><input type="password" id="reset-password2" minlength="8" autocomplete="new-password" required></div>
+      <div class="auth-error" id="reset-error"></div>
+      <button class="btn btn-primary" id="reset-btn" style="width:100%;justify-content:center" onclick="submitResetPassword()"><i class="ti ti-lock"></i>Salva la nuova password</button>
+      <button type="button" class="auth-link" onclick="showAuthTab('login')">Torna all'accesso</button>
+    </form>
+
+    <!-- MESSAGGIO (riquadro generico): "controlla la tua email", "password aggiornata",
+         "richiesta tutor inviata", link scaduto... Il contenuto lo scrive showAuthMessage() in app.js. -->
+    <div id="auth-message" style="display:none;text-align:center">
+      <i id="auth-message-icon" class="ti ti-mail-check" style="font-size:34px;color:var(--primary);display:block;margin-bottom:10px"></i>
+      <h2 id="auth-message-title" style="font-size:18px;margin-bottom:6px"></h2>
+      <p id="auth-message-text" class="page-desc"></p>
+      <p id="auth-message-note" class="auth-note"></p>
+      <button type="button" class="btn" id="auth-message-resend" style="display:none;width:100%;justify-content:center;margin-top:14px" onclick="resendVerificationFromMessage()"><i class="ti ti-mail-forward"></i>Non è arrivata? Inviala di nuovo</button>
+      <button type="button" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:10px" onclick="showAuthTab('login')">Vai all'accesso</button>
     </div>
 
     <p class="auth-disclaimer">Questa app non fa diagnosi, non prescrive farmaci e non sostituisce il tuo tutor o i servizi di emergenza.</p>
