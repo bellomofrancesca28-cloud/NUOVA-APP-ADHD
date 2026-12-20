@@ -11,9 +11,11 @@ async function requireAuth(req, res, next) {
   if (!payload) return res.status(401).json({ error: 'Non autenticato. Effettua di nuovo il login.' });
   const user = await db.get('SELECT * FROM users WHERE id = ?', payload.id);
   if (!user) return res.status(401).json({ error: 'Utente non trovato.' });
-  // Sessione chiusa (es. password reimpostata da un altro dispositivo) o email
-  // non confermata: bisogna rifare il login.
+  // Sessione chiusa (es. password reimpostata da un altro dispositivo), email
+  // non confermata o account disattivato: bisogna rifare il login.
   if (!sessionMatches(payload, user)) return res.status(401).json({ error: 'Sessione scaduta. Effettua di nuovo il login.' });
+  // Gli admin non usano mai le API dell'app (dati clinici compresi): solo /api/admin.
+  if (user.role === 'admin') return res.status(403).json({ error: 'Gli account admin usano solo l\'area admin.' });
   if (user.role === 'therapist' && user.approved === 0) {
     return res.status(403).json({ error: 'Il tuo account tutor è in attesa di approvazione.' });
   }

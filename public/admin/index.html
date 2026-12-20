@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>ADHD Coach — Area admin</title>
+<link rel="icon" type="image/svg+xml" href="/img/icona-app-coach.svg">
+<link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body>
+<!-- Area admin: gestione degli account, senza dati clinici.
+     Tutta la logica è in admin.js (nessun gestore onclick inline). -->
+
+<div id="view-loading" class="center-wrap"><p class="muted">Caricamento…</p></div>
+
+<div id="view-unavailable" class="center-wrap" hidden>
+  <div class="card narrow">
+    <h1>Area admin non disponibile</h1>
+    <p>Sul server manca la configurazione dell'autenticazione a due fattori (<code>MFA_ENCRYPTION_KEY</code>).</p>
+  </div>
+</div>
+
+<div id="view-login" class="center-wrap" hidden>
+  <form class="card narrow" id="login-form" autocomplete="on">
+    <h1>Area admin</h1>
+    <p class="muted">Accedi con il tuo account amministratore.</p>
+    <label>Email <input type="email" id="login-email" autocomplete="username" required></label>
+    <label>Password <input type="password" id="login-password" autocomplete="current-password" required></label>
+    <p class="error" id="login-error"></p>
+    <button type="submit" class="primary">Continua</button>
+    <p class="small"><a href="/">Torna all'app</a> · Password dimenticata? Usa il link nella schermata di accesso dell'app.</p>
+  </form>
+</div>
+
+<div id="view-mfa-setup" class="center-wrap" hidden>
+  <div class="card narrow">
+    <h1>Configura l'autenticazione a due fattori</h1>
+    <p>Per entrare nell'area admin serve, oltre alla password, un codice a 6 cifre generato da un'app sul telefono (Microsoft Authenticator, Google Authenticator, 1Password…).</p>
+    <div id="mfa-setup-start">
+      <button type="button" class="primary" id="mfa-setup-btn">Mostra il QR code</button>
+    </div>
+    <div id="mfa-setup-qr" hidden>
+      <ol>
+        <li>Apri l'app di autenticazione e aggiungi un account inquadrando questo QR code.</li>
+        <li>Inserisci qui sotto il codice a 6 cifre che compare nell'app.</li>
+      </ol>
+      <img id="mfa-qr-img" alt="QR code per l'app di autenticazione" width="220" height="220">
+      <p class="small">Non riesci a inquadrarlo? Inserisci a mano questa chiave: <code id="mfa-secret"></code></p>
+      <form id="mfa-confirm-form">
+        <label>Codice a 6 cifre <input id="mfa-confirm-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\d{6}" required></label>
+        <p class="error" id="mfa-setup-error"></p>
+        <button type="submit" class="primary">Conferma</button>
+      </form>
+    </div>
+    <p class="error" id="mfa-setup-start-error"></p>
+  </div>
+</div>
+
+<div id="view-recovery" class="center-wrap" hidden>
+  <div class="card narrow">
+    <h1>Codici di recupero</h1>
+    <p>Se perdi il telefono, ognuno di questi codici ti fa entrare <b>una sola volta</b> al posto del codice a 6 cifre. <b>Vengono mostrati solo adesso</b>: salvali in un posto sicuro (per esempio nel gestore di password), non sul computer in chiaro.</p>
+    <pre id="recovery-list" class="codes"></pre>
+    <button type="button" id="recovery-copy">Copia</button>
+    <label class="check"><input type="checkbox" id="recovery-saved"> Ho salvato i codici</label>
+    <button type="button" class="primary" id="recovery-done" disabled>Entra nell'area admin</button>
+  </div>
+</div>
+
+<div id="view-mfa-verify" class="center-wrap" hidden>
+  <form class="card narrow" id="mfa-verify-form">
+    <h1>Codice di verifica</h1>
+    <div id="verify-totp">
+      <label>Codice a 6 cifre dall'app di autenticazione <input id="mfa-verify-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+      <button type="button" class="link" id="use-recovery">Non hai il telefono? Usa un codice di recupero</button>
+    </div>
+    <div id="verify-recovery" hidden>
+      <label>Codice di recupero <input id="mfa-recovery-code" autocomplete="off" placeholder="XXXXX-XXXXX"></label>
+      <button type="button" class="link" id="use-totp">Usa il codice dell'app</button>
+    </div>
+    <p class="error" id="mfa-verify-error"></p>
+    <button type="submit" class="primary">Entra</button>
+    <button type="button" class="link" id="verify-cancel">Annulla</button>
+  </form>
+</div>
+
+<div id="view-main" hidden>
+  <header class="topbar">
+    <strong>ADHD Coach · Area admin</strong>
+    <nav class="tabs" id="tabs">
+      <button type="button" data-tab="accounts" class="active">Account</button>
+      <button type="button" data-tab="tutors">Tutor in attesa <span id="tutor-count" class="badge" hidden></span></button>
+      <button type="button" data-tab="audit">Registro</button>
+    </nav>
+    <span class="who"><span id="admin-name"></span> <button type="button" id="logout-btn">Esci</button></span>
+  </header>
+  <p class="banner" id="recovery-warning" hidden></p>
+  <main>
+    <section id="tab-accounts">
+      <div class="filters">
+        <input type="search" id="f-q" placeholder="Cerca per nome o email">
+        <select id="f-role">
+          <option value="">Tutti i ruoli</option>
+          <option value="patient">Utente</option>
+          <option value="therapist">Tutor</option>
+          <option value="parent">Genitore</option>
+          <option value="admin">Admin</option>
+        </select>
+        <select id="f-status">
+          <option value="">Tutti gli stati</option>
+          <option value="attivo">Attivo</option>
+          <option value="disattivato">Disattivato</option>
+          <option value="email_da_confermare">Email da confermare</option>
+          <option value="tutor_in_attesa">Tutor in attesa</option>
+        </select>
+      </div>
+      <p class="muted small">Qui ci sono solo dati anagrafici e di stato: nessun contenuto clinico. Gli account admin si gestiscono da riga di comando.</p>
+      <table class="list">
+        <thead><tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Stato</th><th>Creato</th><th>Azioni</th></tr></thead>
+        <tbody id="accounts-body"></tbody>
+      </table>
+      <p class="muted" id="accounts-empty" hidden>Nessun account con questi filtri.</p>
+    </section>
+
+    <section id="tab-tutors" hidden>
+      <div id="tutors-list"></div>
+      <p class="muted" id="tutors-empty" hidden>Nessun tutor in attesa di approvazione.</p>
+    </section>
+
+    <section id="tab-audit" hidden>
+      <p class="muted small">Registro in sola lettura delle azioni di amministrazione e degli accessi admin. Non si può modificare né cancellare.</p>
+      <table class="list">
+        <thead><tr><th>Quando</th><th>Chi</th><th>Origine</th><th>Azione</th><th>Account</th><th>IP</th><th>Dettagli</th></tr></thead>
+        <tbody id="audit-body"></tbody>
+      </table>
+      <button type="button" id="audit-more" hidden>Carica altri</button>
+    </section>
+  </main>
+  <div id="toast" class="toast" hidden></div>
+</div>
+
+<script src="/admin/admin.js"></script>
+</body>
+</html>

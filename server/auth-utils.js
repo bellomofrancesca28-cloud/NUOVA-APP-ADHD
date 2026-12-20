@@ -40,11 +40,13 @@ function signToken(user) {
 }
 
 // Il token (già verificato) appartiene ancora a una sessione valida di questo utente?
-// No se: la versione di sessione è cambiata, oppure l'email non è confermata.
+// No se: la versione di sessione è cambiata, l'email non è confermata oppure
+// l'account è stato disattivato da un admin.
 function sessionMatches(payload, user) {
   if (!payload || !user) return false;
   if ((payload.sv || 0) !== (user.session_version || 0)) return false;
   if (!user.email_verified_at) return false;
+  if (user.disabled_at) return false;
   return true;
 }
 
@@ -67,7 +69,9 @@ function readToken(req) {
   const raw = req.cookies && req.cookies[COOKIE_NAME];
   if (!raw) return null;
   try {
-    return jwt.verify(raw, JWT_SECRET);
+    const payload = jwt.verify(raw, JWT_SECRET);
+    // I token dell'area admin (con "typ") non valgono come sessione normale.
+    return payload && !payload.typ ? payload : null;
   } catch (e) {
     return null;
   }
@@ -75,7 +79,23 @@ function readToken(req) {
 
 // Verifica un token grezzo (usata anche dal WebSocket della videochiamata).
 function verifyToken(raw) {
-  try { return jwt.verify(raw, JWT_SECRET); } catch (e) { return null; }
+  try {
+    const payload = jwt.verify(raw, JWT_SECRET);
+    return payload && !payload.typ ? payload : null;
+  } catch (e) { return null; }
 }
 
-module.exports = { signToken, setAuthCookie, clearAuthCookie, readToken, verifyToken, sessionMatches, COOKIE_NAME };
+// Token con un tipo ("typ") diverso dalla sessione normale: li usa l'area
+// admin (server/admin-auth.js). verifyTyped accetta solo il tipo richiesto.
+function signTyped(payload, typ, expiresIn) {
+  return jwt.sign({ ...payload, typ }, JWT_SECRET, { expiresIn });
+}
+function verifyTyped(raw, typ) {
+  if (!raw) return null;
+  try {
+    const payload = jwt.verify(raw, JWT_SECRET);
+    return payload && payload.typ === typ ? payload : null;
+  } catch (e) { return null; }
+}
+
+module.exports = { signToken, setAuthCookie, clearAuthCookie, readToken, verifyToken, sessionMatches, signTyped, verifyTyped, COOKIE_NAME };

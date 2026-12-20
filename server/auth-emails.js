@@ -48,19 +48,39 @@ function sendPasswordChangedEmail(user) {
   });
 }
 
-// Richiesta di approvazione di un nuovo tutor, all'amministratrice, con il CV allegato.
-function sendTutorApprovalRequest(tutor, link, cvBuffer) {
+// Richiesta di approvazione di un nuovo tutor, agli admin (o a ADMIN_EMAIL
+// finché non esiste nessun admin: vedi tutor-approval.js), con il CV allegato.
+// Un'email separata per ogni destinatario, così nessuno vede gli indirizzi degli altri.
+function sendTutorApprovalRequest(tutor, link, cvBuffer, recipients) {
   console.log('\n>>> LINK PER APPROVARE IL TUTOR:', link, '\n');
-  const adminEmail = process.env.ADMIN_EMAIL || 'bellomofrancesca28@gmail.com';
-  return sendMail({
-    to: adminEmail,
+  const mail = {
     subject: `Nuova richiesta account Tutor: ${tutor.name}`,
-    text: `Un nuovo tutor ha chiesto di registrarsi su ADHD Coach (la sua email è già stata confermata).\n\nNome: ${tutor.name}\nEmail: ${tutor.email}\nSpecializzazione: ${tutor.specialty}\nN. iscrizione all'ordine: ${tutor.order_number}\n\nDescrizione della formazione:\n${tutor.bio}\n\n${cvBuffer ? 'Il CV è allegato a questa email.' : 'Il CV si apre dalla pagina di approvazione.'}\n\nPer approvare o rifiutare apri questo link:\n${link}\n`,
-    html: `<p>Un nuovo tutor ha chiesto di registrarsi su ADHD Coach (la sua email è già stata confermata).</p><p><b>Nome:</b> ${escapeHtml(tutor.name)}<br><b>Email:</b> ${escapeHtml(tutor.email)}<br><b>Specializzazione:</b> ${escapeHtml(tutor.specialty)}<br><b>N. iscrizione all'ordine:</b> ${escapeHtml(tutor.order_number)}</p><p><b>Descrizione della formazione:</b><br>${escapeHtml(tutor.bio).replace(/\n/g, '<br>')}</p><p>${cvBuffer ? 'Il CV è allegato a questa email.' : 'Il CV si apre dalla pagina di approvazione.'}</p><p><a href="${escapeHtml(link)}">Apri per approvare o rifiutare</a></p>`,
+    text: `Un nuovo tutor ha chiesto di registrarsi su ADHD Coach (la sua email è già stata confermata).\n\nNome: ${tutor.name}\nEmail: ${tutor.email}\nSpecializzazione: ${tutor.specialty}\nN. iscrizione all'ordine: ${tutor.order_number}\n\nDescrizione della formazione:\n${tutor.bio}\n\n${cvBuffer ? 'Il CV è allegato a questa email.' : 'Il CV si apre dalla pagina di approvazione.'}\n\nPer approvare o rifiutare apri questo link, oppure usa l'area admin (scheda "Tutor in attesa"):\n${link}\n`,
+    html: `<p>Un nuovo tutor ha chiesto di registrarsi su ADHD Coach (la sua email è già stata confermata).</p><p><b>Nome:</b> ${escapeHtml(tutor.name)}<br><b>Email:</b> ${escapeHtml(tutor.email)}<br><b>Specializzazione:</b> ${escapeHtml(tutor.specialty)}<br><b>N. iscrizione all'ordine:</b> ${escapeHtml(tutor.order_number)}</p><p><b>Descrizione della formazione:</b><br>${escapeHtml(tutor.bio).replace(/\n/g, '<br>')}</p><p>${cvBuffer ? 'Il CV è allegato a questa email.' : 'Il CV si apre dalla pagina di approvazione.'}</p><p><a href="${escapeHtml(link)}">Apri per approvare o rifiutare</a>, oppure usa l'area admin (scheda "Tutor in attesa").</p>`,
     attachments: cvBuffer
       ? [{ filename: `CV-${tutor.name.replace(/[^\w]+/g, '_')}.pdf`, content: cvBuffer, contentType: 'application/pdf' }]
       : undefined,
+  };
+  return Promise.all(recipients.map(to => sendMail({ ...mail, to })));
+}
+
+// Un admin ha chiuso le sessioni e chiesto un nuovo link per la password.
+function sendAccessResetEmail(user, link) {
+  return sendMail({
+    to: user.email,
+    subject: 'Reimposta la tua password — ADHD Coach',
+    text: `Ciao ${user.name},\n\nsu richiesta dell'amministrazione di ADHD Coach sei stato/a disconnesso/a da tutti i dispositivi. Per accedere di nuovo scegli una nuova password aprendo questo link (valido 1 ora, si può usare una sola volta):\n${link}\n\nSe il link scade, usa "Password dimenticata?" nella schermata di accesso.`,
+    html: `<p>Ciao ${escapeHtml(user.name)},</p><p>su richiesta dell'amministrazione di ADHD Coach sei stato/a disconnesso/a da tutti i dispositivi. Per accedere di nuovo scegli una nuova password (il link vale 1 ora e si può usare una sola volta).</p>${buttonHtml(link, 'Scegli una nuova password')}<p style="font-size:13px;color:#666">Se il link scade, usa "Password dimenticata?" nella schermata di accesso.</p>`,
   });
 }
 
-module.exports = { sendVerificationEmail, sendPasswordResetEmail, sendPasswordChangedEmail, sendTutorApprovalRequest, escapeHtml };
+// Primo accesso di un nuovo admin creato da riga di comando.
+function sendAdminInviteEmail(user, link) {
+  return sendMail({
+    to: user.email,
+    subject: 'Il tuo account amministratore — ADHD Coach',
+    text: `Ciao ${user.name},\n\nè stato creato per te un account amministratore di ADHD Coach. Per attivarlo scegli una password aprendo questo link (valido 1 ora, si può usare una sola volta):\n${link}\n\nPoi accedi all'area admin (${link.split('/#')[0]}/admin/) e configura l'autenticazione a due fattori con un'app come Microsoft Authenticator, Google Authenticator o 1Password.\n\nSe il link scade, usa "Password dimenticata?" nella schermata di accesso. Se non ti aspettavi questa email, avvisa subito chi gestisce l'app.`,
+  });
+}
+
+module.exports = { sendVerificationEmail, sendPasswordResetEmail, sendPasswordChangedEmail, sendTutorApprovalRequest, sendAccessResetEmail, sendAdminInviteEmail, escapeHtml };

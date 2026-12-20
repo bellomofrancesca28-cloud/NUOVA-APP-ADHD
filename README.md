@@ -94,10 +94,38 @@ Dettagli tecnici: `server/routes/auth.js`, `server/email-tokens.js`,
 `server/auth-emails.js` (testi delle email), migrazione
 `server/migrations/002_verifica_email_e_recupero_password.sql`.
 
+### Area admin
+
+Gli amministratori gestiscono gli account (approvazione dei tutor, disattivazione,
+reset degli accessi) **senza vedere contenuti clinici**. Ogni azione finisce in un
+registro di audit che non si può modificare.
+
+- **Si creano solo da riga di comando**, mai dall'app. In locale:
+  `npm run admin -- create --email nome@dominio.it --name Nome_Cognome`
+  (gli `_` del nome diventano spazi). Il nuovo admin riceve un link per
+  scegliere la password.
+- **In produzione** il comando va lanciato dentro il container dell'app:
+  ```
+  az containerapp exec -g <gruppo-risorse> -n <nome-app> --command "node server/admin-cli.js create --email nome@dominio.it --name Nome_Cognome"
+  ```
+- Altri comandi: `list`, `reset-mfa`, `disable`, `enable`, `close-sessions`
+  (tutti con `--email`). Gli admin si gestiscono solo così: dall'area web un
+  admin non può agire su un altro admin.
+- **Accesso:** dalla normale schermata di login, oppure da `/admin/`. Dopo la
+  password serve un codice a 6 cifre da un'app di autenticazione (Microsoft
+  Authenticator, Google Authenticator, 1Password...). Al primo accesso si
+  configura con un QR code e si ricevono 10 codici di recupero monouso.
+- **`MFA_ENCRYPTION_KEY`** (32 byte, `openssl rand -hex 32`): obbligatoria in
+  produzione, altrimenti l'area admin risponde "non disponibile" (il resto
+  dell'app funziona). Se si perde, le MFA esistenti vanno azzerate con
+  `reset-mfa`.
+
+Dettagli nella documentazione di progetto (§7.8).
+
 ### Test automatici
 
 `npm test` esegue i test (accesso, conferma email, password dimenticata,
-autorizzazioni) su un database **dedicato** `adhd_test`, che viene azzerato a
+autorizzazioni, area admin) su un database **dedicato** `adhd_test`, che viene azzerato a
 ogni esecuzione. Va creato una volta: `createdb adhd_test`. I test non leggono
 `.env` e rifiutano database che non finiscono per `_test` o non sono locali.
 Dettagli nella documentazione di progetto (§12).

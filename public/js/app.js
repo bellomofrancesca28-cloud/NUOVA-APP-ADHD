@@ -281,6 +281,8 @@ async function doLogin() {
   errEl.textContent = '';
   try {
     const data = await api.post('/api/auth/login', { email, password });
+    // Account admin: niente app, si prosegue nell'area admin (codice MFA).
+    if (data.admin) { window.location.href = data.redirect || '/admin/'; return; }
     state.user = data.user;
     const me = await api.get('/api/auth/me');
     state.therapistLink = me.therapistLink;
