@@ -85,6 +85,7 @@ app.use('/api/messages', require('./routes/messages'));
 app.use('/api/coach', require('./routes/coach'));
 app.use('/api/stats', require('./routes/stats'));
 app.use('/api/reviews', require('./routes/reviews'));
+app.use('/api/admin', require('./routes/admin'));
 
 // Qualsiasi errore non gestito nelle rotte finisce qui invece di far
 // "crashare" silenziosamente il server o mostrare uno stack trace all'utente.

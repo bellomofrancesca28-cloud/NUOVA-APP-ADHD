@@ -89,6 +89,16 @@ async function setup() {
       return m.length ? m[m.length - 1][1] : null;
     },
     async stop() { child.kill(); await pool.end(); },
+    // Lancia lo script admin da riga di comando con le stesse impostazioni del server.
+    runCli(args) {
+      return new Promise((resolve) => {
+        const p = spawn(process.execPath, ['server/admin-cli.js', ...args], { cwd: ROOT, env });
+        let out = '';
+        p.stdout.on('data', d => { out += d; });
+        p.stderr.on('data', d => { out += d; });
+        p.on('close', code => resolve({ code, out }));
+      });
+    },
     client: () => makeClient(url),
 
     // Crea un utente direttamente nel database (già confermato), senza passare dall'API.
@@ -115,17 +125,21 @@ async function setup() {
 
 // Piccolo "browser": ricorda il cookie di sessione tra una richiesta e l'altra.
 function makeClient(base) {
-  let cookie = '';
+  // Più cookie per nome (sessione normale, passo MFA, sessione admin).
+  const jar = new Map();
+  const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
   async function request(method, urlPath, body) {
     const res = await fetch(base + urlPath, {
       method,
-      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(jar.size ? { Cookie: cookieHeader() } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     const set = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
     for (const c of set) {
       const pair = c.split(';')[0];
-      if (/=$/.test(pair)) cookie = ''; else cookie = pair; // cookie svuotato = logout
+      const i = pair.indexOf('=');
+      const name = pair.slice(0, i), value = pair.slice(i + 1);
+      if (!value) jar.delete(name); else jar.set(name, value); // cookie svuotato = logout
     }
     let json = null;
     try { json = await res.json(); } catch (e) { /* senza corpo JSON */ }
@@ -133,10 +147,10 @@ function makeClient(base) {
   }
   return {
     get: p => request('GET', p), post: (p, b) => request('POST', p, b || {}),
-    hasCookie: () => !!cookie,
+    hasCookie: (name) => (name ? jar.has(name) : jar.size > 0),
     // Copia della sessione, per simulare "un altro dispositivo".
-    clone() { const c = makeClient(base); c._setCookie(cookie); return c; },
-    _setCookie(v) { cookie = v; },
+    clone() { const c = makeClient(base); c._setJar(jar); return c; },
+    _setJar(j) { for (const [k, v] of j) jar.set(k, v); },
   };
 }
 

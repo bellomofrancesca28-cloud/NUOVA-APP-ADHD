@@ -4,7 +4,6 @@ const crypto = require('crypto');
 // si aprono solo dal link con token segreto dell'email di approvazione.
 const storage = require('../storage');
 const MAX_CV_BYTES = 3 * 1024 * 1024;
-const { sendMail } = require('../mailer');
 const bcrypt = require('bcryptjs');
 const db = require('../db');
 const { setAuthCookie, clearAuthCookie } = require('../auth-utils');
@@ -13,6 +12,10 @@ const { appBaseUrl } = require('../app-url');
 const authEmails = require('../auth-emails');
 const security = require('../security');
 const { requireAuth } = require('../middleware');
+const tutorApproval = require('../tutor-approval');
+const adminAuth = require('../admin-auth');
+const audit = require('../audit');
+const mfa = require('../mfa');
 const { ageGroupFromRange, publicUser, Router } = require('../helpers');
 
 const router = Router();
@@ -159,7 +162,7 @@ async function afterEmailVerified(req, user) {
     console.error('CV non leggibile per l\'email di approvazione:', e.message);
   }
   const link = `${appBaseUrl(req)}/api/auth/approve-tutor?token=${user.approval_token}`;
-  authEmails.sendTutorApprovalRequest(user, link, cv);
+  authEmails.sendTutorApprovalRequest(user, link, cv, await tutorApproval.approvalRecipients());
   return true;
 }
 
@@ -207,17 +210,13 @@ router.get('/approve-tutor/cv', async (req, res) => {
 router.post('/approve-tutor', express.urlencoded({ extended: false }), async (req, res) => {
   const tutor = await pendingTutorByToken(req.body && req.body.token);
   if (!tutor) return res.status(404).send(simplePage('Link non valido', '<p>Questa richiesta non esiste più o è già stata gestita.</p>'));
+  // Stessa logica dell'area admin (tutor-approval.js); nel registro di audit
+  // l'azione risulta fatta "dal link nell'email".
   if (req.body.action === 'approve') {
-    await db.run('UPDATE users SET approved = 1, approval_token = NULL WHERE id = ?', tutor.id);
-    sendMail({
-      to: tutor.email,
-      subject: 'Il tuo account Tutor è stato approvato',
-      text: `Ciao ${tutor.name}, il tuo account Tutor su ADHD Coach è stato approvato: ora puoi accedere con la tua email e password.`,
-    });
+    await tutorApproval.approve(tutor, { req, source: 'email_link' });
     return res.send(simplePage('Tutor approvato', `<p>${escapeHtml(tutor.name)} ora può accedere.</p>`));
   }
-  if (tutor.cv_file) await storage.remove(`cv/${tutor.cv_file}`);
-  await db.run('DELETE FROM users WHERE id = ?', tutor.id);
+  await tutorApproval.reject(tutor, { req, source: 'email_link' });
   res.send(simplePage('Richiesta rifiutata', '<p>L\'account è stato eliminato.</p>'));
 });
 
@@ -227,7 +226,17 @@ router.post('/login', async (req, res) => {
 
   const user = await db.get('SELECT * FROM users WHERE email = ?', email.toLowerCase().trim());
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+    // I tentativi falliti sugli account admin finiscono nel registro di audit.
+    if (user && user.role === 'admin') {
+      await audit.log({ req, admin: user, action: audit.ACTIONS.LOGIN_PASSWORD_FAIL, target: user });
+    }
     return res.status(401).json({ error: 'Email o password non corrette.' });
+  }
+  if (user.disabled_at) {
+    if (user.role === 'admin') {
+      await audit.log({ req, admin: user, action: audit.ACTIONS.LOGIN_BLOCKED, target: user, details: { motivo: 'account disattivato' } });
+    }
+    return res.status(403).json({ error: 'Questo account è stato disattivato. Per informazioni contatta l\'amministrazione dell\'app.', code: 'ACCOUNT_DISABLED' });
   }
   if (!user.email_verified_at) {
     // code: il frontend lo usa per mostrare il pulsante "Invia di nuovo l'email".
@@ -238,6 +247,17 @@ router.post('/login', async (req, res) => {
   }
   if (user.role === 'therapist' && user.approved === 0) {
     return res.status(403).json({ error: 'Il tuo account Tutor è in attesa di approvazione. Riceverai un\'email appena sarà attivo.' });
+  }
+  // Admin: niente sessione normale. Solo il "passo intermedio" che porta alla
+  // pagina /admin, dove va inserito (o configurato) il codice MFA.
+  if (user.role === 'admin') {
+    if (!mfa.isConfigured()) {
+      return res.status(503).json({ error: 'Area admin non disponibile: manca la configurazione MFA sul server.', code: 'MFA_KEY_MISSING' });
+    }
+    clearAuthCookie(res);
+    adminAuth.setPendingCookie(res, user);
+    await audit.log({ req, admin: user, action: audit.ACTIONS.LOGIN_PASSWORD_OK, target: user });
+    return res.json({ admin: true, mfaRequired: true, mfaSetup: !user.mfa_enabled_at, redirect: '/admin/' });
   }
   setAuthCookie(res, user);
   res.json({ user: publicUser(user) });
@@ -258,6 +278,8 @@ router.post('/verify-email', security.tokenUseLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Il link di conferma non è valido o è scaduto. Se hai già confermato la tua email, accedi; altrimenti dalla schermata di accesso puoi chiederne uno nuovo.' });
   }
   if (await afterEmailVerified(req, user)) return res.json({ verified: true, pendingApproval: true });
+  // Account disattivato o admin: email confermata, ma nessuna sessione normale.
+  if (user.disabled_at || user.role === 'admin') return res.json({ verified: true });
   if (user.role === 'therapist' && user.approved === 0) return res.json({ verified: true, pendingApproval: true });
   setAuthCookie(res, user);
   res.json({ verified: true, user: publicUser(user) });
@@ -268,7 +290,7 @@ router.post('/verify-email', security.tokenUseLimiter, async (req, res) => {
 router.post('/resend-verification', ...security.emailLimiters, async (req, res) => {
   const email = String((req.body && req.body.email) || '').toLowerCase().trim();
   const user = email ? await db.get('SELECT * FROM users WHERE email = ?', email) : null;
-  if (user && !user.email_verified_at) {
+  if (user && !user.email_verified_at && !user.disabled_at) {
     const token = await emailTokens.create(db, user.id, 'verify_email');
     authEmails.sendVerificationEmail(user, verifyLink(req, token));
   }
@@ -283,7 +305,8 @@ router.post('/forgot-password', ...security.emailLimiters, async (req, res) => {
   const email = String((req.body && req.body.email) || '').toLowerCase().trim();
   if (!email) return res.status(400).json({ error: 'Inserisci la tua email.' });
   const user = await db.get('SELECT * FROM users WHERE email = ?', email);
-  if (user) {
+  // Agli account disattivati non spediamo nulla (la risposta resta identica).
+  if (user && !user.disabled_at) {
     const token = await emailTokens.create(db, user.id, 'reset_password');
     authEmails.sendPasswordResetEmail(user, resetLink(req, token));
   }
@@ -331,6 +354,7 @@ setInterval(() => {
 
 router.post('/logout', async (req, res) => {
   clearAuthCookie(res);
+  adminAuth.clearAdminCookies(res);
   res.json({ ok: true });
 });
 

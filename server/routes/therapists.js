@@ -21,7 +21,7 @@ router.get('/', requireAuth, requireRole('patient'), async (req, res) => {
   const therapists = await db.all(`
     SELECT u.id, u.name, u.avatar, u.avatar_photo, u.specialty, u.bio, u.order_number,
       (SELECT COUNT(*) FROM patient_therapist pt WHERE pt.therapist_id = u.id AND pt.status = 'active') as patients_count
-    FROM users u WHERE u.role = 'therapist'
+    FROM users u WHERE u.role = 'therapist' AND u.approved = 1 AND u.disabled_at IS NULL
     ORDER BY patients_count ASC, u.name ASC
   `);
   res.json({ therapists });
@@ -49,14 +49,14 @@ router.post('/pair', requireAuth, requireRole('patient'), async (req, res) => {
   let therapist;
   if (code) {
     // Collegamento diretto tramite il codice condiviso dal terapeuta.
-    therapist = await db.get('SELECT id FROM users WHERE link_code = ? AND role = \'therapist\'', code.toUpperCase().trim());
+    therapist = await db.get('SELECT id FROM users WHERE link_code = ? AND role = \'therapist\' AND approved = 1 AND disabled_at IS NULL', code.toUpperCase().trim());
     if (!therapist) return res.status(404).json({ error: 'Codice non valido. Chiedi al tuo tutor di generarne uno nuovo dal suo profilo.' });
   } else if (random) {
     // Assegnazione casuale: prendiamo il terapeuta con meno pazienti collegati
     // (evita di sovraccaricare sempre lo stesso), e tra i pari scegliamo a caso.
     const candidates = await db.all(`
       SELECT u.id, (SELECT COUNT(*) FROM patient_therapist pt WHERE pt.therapist_id = u.id AND pt.status = 'active') as c
-      FROM users u WHERE u.role = 'therapist'
+      FROM users u WHERE u.role = 'therapist' AND u.approved = 1 AND u.disabled_at IS NULL
     `);
     if (!candidates.length) return res.status(404).json({ error: 'Nessun tutor disponibile al momento.' });
     const minC = Math.min(...candidates.map(c => c.c));
@@ -64,7 +64,7 @@ router.post('/pair', requireAuth, requireRole('patient'), async (req, res) => {
     therapist = pool[Math.floor(Math.random() * pool.length)];
   } else {
     if (!therapistId) return res.status(400).json({ error: 'Indica un tutor, un codice, oppure richiedi l\'assegnazione casuale.' });
-    therapist = await db.get('SELECT id FROM users WHERE id = ? AND role = \'therapist\'', therapistId);
+    therapist = await db.get('SELECT id FROM users WHERE id = ? AND role = \'therapist\' AND approved = 1 AND disabled_at IS NULL', therapistId);
     if (!therapist) return res.status(404).json({ error: 'Tutor non trovato.' });
   }
 

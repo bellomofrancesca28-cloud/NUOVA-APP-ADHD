@@ -124,7 +124,30 @@ const tokenUse = rateLimit({
   handler: tooMany('Troppi tentativi. Riprova tra qualche minuto.'),
 });
 
+// Codice MFA dell'area admin: pochi tentativi falliti, per IP e per account
+// (l'account si ricava dal cookie del "passo intermedio", già firmato).
+const { verifyTyped } = require('./auth-utils');
+const mfaByIp = rateLimit({
+  ...common,
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  handler: tooMany('Troppi codici errati. Riprova tra qualche minuto.'),
+});
+const mfaByAccount = rateLimit({
+  ...common,
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const p = verifyTyped(req.cookies && req.cookies.adhd_admin_mfa, 'admin_mfa');
+    return p ? `mfa:${p.id}` : `mfa-ip:${rateLimit.ipKeyGenerator ? rateLimit.ipKeyGenerator(req.ip) : req.ip}`;
+  },
+  handler: tooMany('Troppi codici errati per questo account. Riprova tra qualche minuto.'),
+});
+
 module.exports = {
+  mfaLimiters: [mfaByIp, mfaByAccount],
   applySecurity,
   loginLimiters: [loginByIp, loginByAccount],
   registerLimiter: registerLimit,
